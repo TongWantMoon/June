@@ -1,14 +1,10 @@
-# 入口文件，解析命令行参数，初始化环境、模型、Agent，开始跑实验
+# 入口文件，解析命令行参数，初始化环境、模型、Agent
 
 import sys
 import os
 
-# 确保项目根目录在 sys.path 最前面，让 Python 能正确找到 itmprec_prototype 包
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 _project_root = os.path.dirname(os.path.dirname(_script_dir))  # wangyutong
-if _project_root not in sys.path:
-    sys.path.insert(0, _project_root)
-
 # 找到 T-PRA-main 目录
 def find_tpra_root(start_dir):
     current = os.path.abspath(start_dir)
@@ -27,6 +23,11 @@ if TPRA_ROOT is None:
 TPRA_ROOT = os.path.normpath(TPRA_ROOT)
 if TPRA_ROOT and TPRA_ROOT not in sys.path:
     sys.path.insert(0, TPRA_ROOT)
+
+# 确保 wangyutong/ 在最前面，避免被 T-PRA-main 里的同名包抢先
+if _project_root in sys.path:
+    sys.path.remove(_project_root)
+sys.path.insert(0, _project_root)
 
 import argparse
 import random
@@ -62,8 +63,8 @@ class MockGroundingModel:
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent_name", type=str, default="itmp_agent_a2c")
-    parser.add_argument("--task", type=str, default="steam")
-    parser.add_argument("--env", type=str, default="steam")
+    parser.add_argument("--task", type=str, default="movielens")
+    parser.add_argument("--env", type=str, default="movielens")
     parser.add_argument("--task_split", type=str, default="train")
     parser.add_argument("--task_start_index", type=int, default=0)
     parser.add_argument("--task_end_index", type=int, default=100)
@@ -101,16 +102,19 @@ def parse_args():
 
     # API相关参数，默认用DeepSeek
     parser.add_argument("--use_api", action="store_true", default=True, help="用API调用大模型，替代本地模型")
+    parser.add_argument("--no_use_api", action="store_true", default=False, help="禁用API，使用本地模型或Mock模式")
     parser.add_argument("--api_key", type=str, default=os.getenv("DEEPSEEK_API_KEY", ""), help="API密钥，默认从环境变量DEEPSEEK_API_KEY读取")
     parser.add_argument("--base_url", type=str, default="https://api.deepseek.com/v1", help="API的基础地址")
     parser.add_argument("--model", type=str, default="deepseek-v4-pro", help="模型名称")
     # 注意：--temperature上面已经定义了，这里直接复用
-    parser.add_argument("--max_tokens", type=int, default=512, help="API调用时的最大token数")
+    parser.add_argument("--max_tokens", type=int, default=2048, help="API调用时的最大token数")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+    if args.no_use_api:
+        args.use_api = False
     if args.use_api:
         from itmprec_prototype.env.task_movielens import get_task
     else:
@@ -154,7 +158,7 @@ def main():
         raise ValueError(f"Model not found: {args.backend}")
 
     if args.use_api:
-        # 纯API模式：跳过本地Llama模型加载
+        # API模式：跳过本地Llama模型加载
         model = None
     else:
         llama = LlamaInterface(args.modelpath, args.peftpath, args.add_lora)
@@ -163,7 +167,7 @@ def main():
     envs = get_envs(args.env, args, args.task_split)
 
     if args.use_api:
-        # 纯API模式：用轻量Mock grounding模型
+        # API模式：用轻量Mock grounding模型
         grounding_model = MockGroundingModel(args.env)
     else:
         grounding_model = Grounding_Model_LLAMA(args.grounding_model_path, args.env)

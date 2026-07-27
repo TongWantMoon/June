@@ -1,11 +1,9 @@
 """给LLM发消息用的prompt模板，兼容OpenAI格式"""
-# prompt模板，给LLM发消息时用的格式，包括actor和critic两种
-
 
 from typing import List, Dict, Any
 
 
-# 基础字符串prompt（兼容本地模型和T-PRA）
+# 基础字符串prompt
 itmp_react_agent_prompt = (
     "You are an intention-aware proactive recommendation agent. "
     "Keep the T-PRA ReAct format, but use explicit user intent and proactive dialogue actions.\n\n"
@@ -43,7 +41,9 @@ def build_actor_messages(
         "Use ask or clarify when intent confidence is low. "
         "Use recommend when you have enough intent evidence. "
         "Use explain when a recommendation may need justification. "
-        "Do not repeat recommended items."
+        "Do not repeat recommended items. "
+        "IMPORTANT: Avoid over-clarifying. If the user has already provided interaction history or feedback, you must make progress by recommending or explaining an item rather than asking for clarification again. "
+        "Do not use clarify more than 2 times in a row."
     )
 
     user_msg = (

@@ -83,6 +83,9 @@ class ITMPReactA2CAgent(ReactA2CAgent):
         )
         # 根据配置选择LLM接口
         if self.itmp_config.use_api:
+            print(f"[Agent] API 模式已开启, model={self.itmp_config.model}")
+            if not self.itmp_config.api_key:
+                print("[Agent] 警告: api_key 为空, API 调用将会失败并 fallback 到默认动作")
             if react_llm is not None and isinstance(react_llm, (LLMInterface, MockLLMInterface, DeepSeekInterface)):
                 self.llm_interface = react_llm
             else:
@@ -276,6 +279,8 @@ class ITMPReactA2CAgent(ReactA2CAgent):
             self.reward_lists[idx].append(float(reward.total))
             self.dialogue_observations[idx].append(observation)
             self.intent_tracker.states[idx] = current_intent
+            # 记录意图向目标演化的轨迹，供持久性分型（弹性/塑性）使用
+            self.intent_tracker.record_progress(idx, target_intention.embedding)
             self.intent_memory.add_memory(
                 f"idx={idx}; action={action.type}[{grounded_or_arg}]; observation={observation['feedback']}; intent={current_intent.summary}",
                 kind="short_term",
@@ -365,13 +370,15 @@ class ITMPReactA2CAgent(ReactA2CAgent):
                 )
 
     def _safe_prompt(self, idxs, fallback_text=None):
-        for _ in range(5):
+        for attempt in range(5):
             try:
                 values = self.prompt_agent(idxs)
                 if all(value != "" for value in values):
                     return values
+                print(f"[Agent] prompt 返回空值, 重试 {attempt + 1}/5")
             except Exception as exc:
-                print(f"prompt exception: {exc}")
+                print(f"[Agent] prompt exception: {exc}")
+        print("[Agent] 5 次重试均失败, 使用 fallback 动作")
         fallback = fallback_text or "clarify[Please specify your preference.]"
         return [fallback for _ in idxs]
 
@@ -415,6 +422,8 @@ class ITMPReactA2CAgent(ReactA2CAgent):
             self.infos[idx]["target_intention"] = self.target_intentions[idx].to_dict()
             self.infos[idx]["intent_state"] = self.intent_tracker.states[idx].to_dict()
             self.infos[idx]["dialogue_observations"] = self.dialogue_observations[idx]
+            # 输出意图偏移的持久性分型结果：elastic塑性/unknown
+            self.infos[idx]["shift_type"] = self.intent_tracker.classify_shift(idx)
 
     def _save_itmp_outputs(self, outfilename):
         if not outfilename:

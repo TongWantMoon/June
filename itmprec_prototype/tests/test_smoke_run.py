@@ -10,8 +10,9 @@ import shutil
 
 # 确保T-PRA和工作目录在搜索路径里
 TPRA_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'T-PRA-main'))
-WORK_ROOT = os.path.normpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-for r in (TPRA_ROOT, WORK_ROOT):
+WORK_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))
+PROJECT_ROOT = os.path.normpath(os.path.dirname(os.path.abspath(__file__)))
+for r in (TPRA_ROOT, WORK_ROOT, PROJECT_ROOT):
     if r not in sys.path:
         sys.path.insert(0, r)
 
@@ -172,6 +173,7 @@ class TestSmokeRun(unittest.TestCase):
         fake_agents_reflexion.ReactReflectAgent = FakeReactA2CAgent
         sys.modules["Agents.agent_reflexion"] = fake_agents_reflexion
         fake_agents_prompts = types.ModuleType("Agents.prompts")
+        fake_agents_prompts.react_agent_prompt = "You are a helpful recommender."
         sys.modules["Agents.prompts"] = fake_agents_prompts
         fake_agents_fewshots = types.ModuleType("Agents.fewshots")
         sys.modules["Agents.fewshots"] = fake_agents_fewshots
@@ -206,6 +208,7 @@ class TestSmokeRun(unittest.TestCase):
         original_argv = sys.argv
         sys.argv = [
             "run_itmprec.py",
+            "--task", "movielens",
             "--save_dir", "smoke_test",
             "--save_dir_base", self.test_dir,
             "--task_start_index", "0",

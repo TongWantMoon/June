@@ -8,7 +8,7 @@ from typing import Dict, List
 @dataclass
 class TrajectoryStep:
     '''记录单步的信息'''
-# thought: str  #LLM 的思考内容
+    thought: str  #LLM 的思考内容
     action: Dict  #执行的动作
     observation: Dict  #环境反馈
     reward_dict: Dict  #奖励的四个分量

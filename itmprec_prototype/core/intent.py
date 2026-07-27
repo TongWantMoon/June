@@ -34,6 +34,9 @@ class IntentState:
     embedding: List[float]
     confidence: float = 0.0
     turn_id: int = 0
+    # 意图向目标演化的轨迹，每轮记录一次与目标的相似度
+    # 用于持久性分型：弹性偏移会回弹，塑性偏移能保持
+    progress_trace: List[float] = field(default_factory=list)
 
     def to_dict(self):
         return asdict(self)
@@ -156,7 +159,12 @@ class IntentExtractor:
 
 
 class IntentTracker:
-    '''每轮对话后更新 IntentState'''
+    '''每轮对话后更新 IntentState，并维护意图演化轨迹用于持久性分型'''
+    # 回弹判定阈值：探针观察期内意图进度下降超过该值判为弹性偏移
+    ELASTIC_REBOUND_THRESHOLD = 0.10
+    # 探针观察窗口，即暂停推进后观察几轮
+    OBSERVATION_WINDOW = 2
+
     def __init__(self, extractor: Optional[IntentExtractor] = None):
         self.extractor = extractor or IntentExtractor()
         self.states = {}
@@ -173,3 +181,52 @@ class IntentTracker:
         state = self.extractor.update_intent(state, observation, action)
         self.states[idx] = state
         return state
+
+    def record_progress(self, idx, target_embedding) -> float:
+        '''每轮调用一次，把当前意图与目标的相似度记入轨迹，返回当前进度值'''
+        state = self.states.get(idx)
+        if state is None:
+            return 0.0
+        progress = cosine(state.embedding, target_embedding)
+        state.progress_trace.append(progress)
+        return progress
+
+    def rebound_amount(self, idx, window: int = None) -> float:
+        '''计算回弹量：轨迹历史峰值与最近值的差。正值说明意图正在回弹'''
+        window = window or self.OBSERVATION_WINDOW
+        state = self.states.get(idx)
+        trace = state.progress_trace if state else []
+        if len(trace) < 2:
+            return 0.0
+        peak = max(trace[:-1])
+        return max(0.0, peak - trace[-1])
+
+    def has_rebound_pattern(self, idx) -> bool:
+        '''判断轨迹中是否出现过明显回弹。
+        弹性用户的意图轨迹呈锯齿状，牵引后一旦停止推进就会下滑；
+        塑性用户的轨迹单调或阶梯上升，基本不出现回落。'''
+        state = self.states.get(idx)
+        trace = state.progress_trace if state else []
+        if len(trace) < 3:
+            return False
+        return any(
+            trace[i - 1] - trace[i] >= self.ELASTIC_REBOUND_THRESHOLD
+            for i in range(1, len(trace))
+        )
+
+    def classify_shift(self, idx) -> str:
+        '''持久性分型：
+        elastic  弹性偏移，轨迹有回弹记录，直接兑现目标大概率被拒
+        plastic  塑性偏移，轨迹单调上升，可立即兑现目标
+        unknown  轨迹数据不足，无法判断'''
+        state = self.states.get(idx)
+        trace = state.progress_trace if state else []
+        if len(trace) < 3:
+            return "unknown"
+        if self.has_rebound_pattern(idx):
+            return "elastic"
+        return "plastic"
+
+    def should_consolidate(self, idx) -> bool:
+        '''决策接口：是否应先巩固再兑现。弹性偏移返回True'''
+        return self.classify_shift(idx) == "elastic"

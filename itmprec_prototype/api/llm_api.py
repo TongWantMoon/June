@@ -10,7 +10,7 @@ class LLMInterface:
         self.base_url = base_url or os.getenv("OPENAI_BASE_URL", os.getenv("DEEPSEEK_BASE_URL", "https://api.openai.com/v1"))
         self.model = model or os.getenv("LLM_MODEL", "deepseek-v4-pro")
         self.temperature = kwargs.get("temperature", 0.7)
-        self.max_tokens = kwargs.get("max_tokens", 512)
+        self.max_tokens = kwargs.get("max_tokens", 2048)
         self.timeout = timeout
         self._client = None
 
@@ -32,25 +32,53 @@ class LLMInterface:
         client = self._ensure_client()
         stop = stop or []
         responses = []
+        print(f"[LLM] 正在调用 API: model={self.model}, base_url={self.base_url}")
         for _ in range(n):
             try:
-                resp = client.chat.completions.create(
-                    #发送请求给DeepSeek API
-                    model=self.model,
-                    messages=messages,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    stop=stop or None,
-                )
-                text = resp.choices[0].message.content.strip()
+                # 对 DeepSeek V4 模型启用思考模式，否则 API 可能返回空 content
+                is_v4 = "v4" in self.model.lower()
+                request_kwargs = {
+                    "model": self.model,
+                    "messages": messages,
+                    "temperature": self.temperature,
+                    "max_tokens": self.max_tokens,
+                    "stop": stop or None,
+                }
+                if is_v4:
+                    request_kwargs["reasoning_effort"] = "high"
+                    request_kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
+                resp = client.chat.completions.create(**request_kwargs)
+                msg = resp.choices[0].message
+                text = (msg.content or "").strip()
+                reasoning = getattr(msg, "reasoning_content", None)
+                finish_reason = resp.choices[0].finish_reason
+                print(f"[LLM] API 响应成功, content 长度={len(text)}, finish_reason={finish_reason}, 有 reasoning_content={bool(reasoning)}")
+                # 如果 content 为空但 reasoning_content 有内容，尝试从思维链提取动作
+                if not text and reasoning:
+                    text = self._extract_action_from_reasoning(reasoning)
                 responses.append(text)
             except Exception as exc:
-                print(f"[LLMInterface] API call failed: {exc}")
+                print(f"[LLM] API 调用失败: {exc}")
                 responses.append("")
 
             if len(responses) < n:
                 time.sleep(0.5)
         return responses
+
+    def _extract_action_from_reasoning(self, reasoning: str) -> str:
+        """当 v4 的 content 为空时，从 reasoning_content 里找 Thought 和 Action。"""
+        import re
+        action_pattern = r"(Thought\s*\d*\s*:.*?)(Action\s*\d*\s*:\s*(recommend\[.*?\]|ask\[.*?\]|clarify\[.*?\]|explain\[.*?\]))"
+        match = re.search(action_pattern, reasoning, re.IGNORECASE | re.DOTALL)
+        if match:
+            thought = match.group(1).strip()
+            action = match.group(2).strip()
+            return f"{thought}\n{action}"
+        # 兜底：找任意 action[xxx] 格式
+        action_match = re.search(r"(Action\s*\d*\s*:\s*\w+\[.*?\])", reasoning, re.IGNORECASE | re.DOTALL)
+        if action_match:
+            return f"Thought: Based on reasoning.\n{action_match.group(1).strip()}"
+        return reasoning.strip()[:512]
 
     def __call__(self, prompts: List[str], **kwargs) -> List[str]:
 

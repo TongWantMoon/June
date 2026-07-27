@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 from .intent import cosine
 '''奖励计算器'''
 
-# @dataclass
+@dataclass
 class RewardBreakdown:
     recommendation: float   #推荐质量,用户对这个推荐物品的偏好程度,env_dialogue.py 的 _recommend() 返回的 user_pre
     intention_alignment: float #意图对齐,推荐物品是否符合用户明确表达过的喜好,计算当前推荐物品与 intent_state.liked_attributes 的关键词重叠率

@@ -1,4 +1,4 @@
-# 把MovieLens 100K原始数据转成T-PRA能用的格式，包括json、npy、pickle
+# 把MovieLens 100K原始数据转成T-PRA能用的格式
 
 import json
 import os
