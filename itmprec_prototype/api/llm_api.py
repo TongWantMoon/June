@@ -1,4 +1,5 @@
 import os
+import re
 import time
 from typing import List, Dict, Any
 '''所有 LLM 调用逻辑统一封装，其他模块只需调用 generate() 即可'''
@@ -53,9 +54,14 @@ class LLMInterface:
                 reasoning = getattr(msg, "reasoning_content", None)
                 finish_reason = resp.choices[0].finish_reason
                 print(f"[LLM] API 响应成功, content 长度={len(text)}, finish_reason={finish_reason}, 有 reasoning_content={bool(reasoning)}")
-                # 如果 content 为空但 reasoning_content 有内容，尝试从思维链提取动作
-                if not text and reasoning:
-                    text = self._extract_action_from_reasoning(reasoning)
+                # 如果 content 为空或太短（V4 常见 content 只有 1-2 个字符），尝试从思维链提取动作
+                is_short = len(text) < 30
+                has_action = bool(re.search(r"(recommend|ask|clarify|explain)\[.*?\]", text, re.IGNORECASE))
+                if (not text or (is_short and not has_action)) and reasoning:
+                    extracted = self._extract_action_from_reasoning(reasoning)
+                    if extracted and len(extracted) > 10:
+                        text = extracted
+                        print(f"[LLM] 从 reasoning_content 提取到 Action, 长度={len(text)}")
                 responses.append(text)
             except Exception as exc:
                 print(f"[LLM] API 调用失败: {exc}")
@@ -66,16 +72,16 @@ class LLMInterface:
         return responses
 
     def _extract_action_from_reasoning(self, reasoning: str) -> str:
-        """当 v4 的 content 为空时，从 reasoning_content 里找 Thought 和 Action。"""
-        import re
-        action_pattern = r"(Thought\s*\d*\s*:.*?)(Action\s*\d*\s*:\s*(recommend\[.*?\]|ask\[.*?\]|clarify\[.*?\]|explain\[.*?\]))"
+        """当 v4 的 content 为空或太短时，从 reasoning_content 里找 Thought 和 Action。"""
+        # 匹配 Thought 1: ... Action 1: recommend[...] 或 Thought: ... Action: recommend[...]
+        action_pattern = r"(Thought\s*(?:\d+\s*)?:.*?)(Action\s*(?:\d+\s*)?:\s*(recommend\[.*?\]|ask\[.*?\]|clarify\[.*?\]|explain\[.*?\]))"
         match = re.search(action_pattern, reasoning, re.IGNORECASE | re.DOTALL)
         if match:
             thought = match.group(1).strip()
             action = match.group(2).strip()
             return f"{thought}\n{action}"
-        # 兜底：找任意 action[xxx] 格式
-        action_match = re.search(r"(Action\s*\d*\s*:\s*\w+\[.*?\])", reasoning, re.IGNORECASE | re.DOTALL)
+        # 兜底：找任意 action[xxx] 格式（数字可选）
+        action_match = re.search(r"(Action\s*(?:\d+\s*)?:\s*\w+\[.*?\])", reasoning, re.IGNORECASE | re.DOTALL)
         if action_match:
             return f"Thought: Based on reasoning.\n{action_match.group(1).strip()}"
         return reasoning.strip()[:512]
